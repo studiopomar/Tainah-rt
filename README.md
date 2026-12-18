@@ -145,7 +145,6 @@ suficiente ou a análise falhar, o Tainah retorna um erro em vez de criar silên
 
 ### Requisitos
 
-- Git com suporte a submódulos;
 - Python 3.9 ou posterior;
 - CMake 3.16 ou posterior;
 - compilador C++17.
@@ -156,17 +155,43 @@ Na raiz do repositório, execute:
 python3 build.py
 ```
 
-O script compila o executável e a biblioteca, executa o teste de ABI e prepara os
-arquivos em `build/package/`. Para rodar novamente o teste:
+O script compila o executável e a biblioteca, executa os testes e prepara os
+arquivos em `build/package/`. Para rodar novamente os testes:
 
 ```sh
-ctest --test-dir build/engine-build -R tainah_abi --output-on-failure
+ctest --test-dir build/cmake --output-on-failure
 ```
+
+O repositório é autônomo: o WORLD vai junto em `third_party/world`, e nada é
+baixado durante o build. Também dá para usar o CMake diretamente:
+
+```sh
+cmake -S . -B build/cmake
+cmake --build build/cmake --parallel
+```
+
+### Organização do código
+
+| Caminho | Conteúdo |
+| --- | --- |
+| `include/tainah.h` | ABI C pública |
+| `src/abi.cpp` | funções exportadas `lt_*` |
+| `src/options.*` | leitura dos campos opcionais da ABI e validação |
+| `src/render.*` | pipeline de render: tempo, pitch, envelope, efeitos e pós-processamento |
+| `src/timing.h` | região do `oto.ini` e mapa de tempo saída → gravação |
+| `src/pitch_curve.*` | interpolação da curva de pitch |
+| `src/formants.*` | estimativa de F0 e F1–F3 da vogal |
+| `src/analysis_cache.*` | cache de análise em memória e em disco |
+| `src/world_model.*` | análise e síntese WORLD |
+| `cli/` | executável do resampler clássico (WAV, flags e argumentos do UTAU) |
+| `tests/` | testes de ABI, de tempo e de comparação CLI × biblioteca |
+| `resources/Tainah.yaml` | manifesto de expressões do OpenUtau |
+| `third_party/world/` | vocoder WORLD (BSD modificada) |
 
 ## Biblioteca para integrações
 
 Além do executável, cada pacote inclui uma biblioteca compartilhada com ABI C
-versionada. O cabeçalho público está em `src/Tainah/tainah.h`. A chamada principal
+versionada. O cabeçalho público está em `include/tainah.h`. A chamada principal
 é `lt_render`: ela recebe PCM mono `f32`, taxa de amostragem, duração, tempos de
 `oto.ini`, flags e pontos de pitch; devolve PCM ou um diagnóstico. Consulte o
 cabeçalho para o contrato completo.
@@ -207,11 +232,11 @@ e [`NOTICE.md`](NOTICE.md) para os termos e avisos de autoria.
 
 ## Correções de tempo do Tainah 2.2.1
 
-O adaptador preserva o limite de consoante do `oto.ini` e ajusta sua duração na saída pela velocidade. O mapa de vogais segue `AudioProcess::TimeStretch` do lessampler-ng: notas curtas usam apenas a parte necessária da gravação. O WORLD analisa o WAV completo para preservar o contexto dos cortes. A CLI usa o andamento recebido para posicionar a curva de pitch em intervalos de cinco ticks musicais.
+O adaptador preserva o limite de consoante do `oto.ini` e ajusta sua duração na saída pela velocidade. O mapa de vogais segue o esticamento clássico do UTAU: notas curtas usam apenas a parte necessária da gravação. O WORLD analisa o WAV completo para preservar o contexto dos cortes. A CLI usa o andamento recebido para posicionar a curva de pitch em intervalos de cinco ticks musicais.
 
 A ABI continua na versão 2. Os campos opcionais `target_consonant_ms` e `has_target_consonant`, acrescentados ao final da estrutura, permitem controlar o tempo sem alterar os campos anteriores. `lt_render_options_size()` permite ao host verificar esse suporte. A flag `C` ajusta a duração de saída, sem mover o limite original da consoante.
 
-O build executa testes de ABI, casos matemáticos comparados às equações do lessampler e 16 comparações de áudio entre CLI e biblioteca. A aprovação auditiva e a validação de cada host devem ser registradas separadamente.
+O build executa testes de ABI, casos matemáticos comparados às equações de tempo do UTAU clássico e 16 comparações de áudio entre CLI e biblioteca. A aprovação auditiva e a validação de cada host devem ser registradas separadamente.
 
 ## Novidades do Tainah 3.0.2
 

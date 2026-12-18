@@ -1,3 +1,4 @@
+// Copyright (c) 2026 VictorSviartkliff <victortakko@proton.me>
 #ifndef MOTOR_TAINAH_H
 #define MOTOR_TAINAH_H
 #include <stddef.h>
