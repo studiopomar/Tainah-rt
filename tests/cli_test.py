@@ -1,3 +1,4 @@
+# Copyright (c) 2026 VictorSviartkliff <victortakko@proton.me>
 """Compare the classic CLI against explicit ABI timing for the same PCM."""
 import ctypes as c
 import math

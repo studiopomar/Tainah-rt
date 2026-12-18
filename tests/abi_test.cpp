@@ -1,3 +1,4 @@
+// Copyright (c) 2026 VictorSviartkliff <victortakko@proton.me>
 #include "tainah.h"
 #ifdef NDEBUG
 #undef NDEBUG
