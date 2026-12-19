@@ -2,6 +2,7 @@
 #include "analysis_cache.h"
 #include "common.h"
 
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <list>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -20,7 +22,14 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr size_t kMemoryEntries = 256;
+// The memory cache is bounded by bytes (least recently used evicted first): a
+// WORLD model is ~2 x frames x bins doubles, i.e. several MB per recording.
+constexpr size_t kMemoryCacheBudget = 384ull * 1024 * 1024;
+// When the disk cache grows past its cap, the least recently used files (by
+// modification time, refreshed on every hit) are removed down to 80% of it.
+// Default 2 GB: the CLI runs one process per note and relies on this cache alone.
+// Hosts may change it at run time (lt_cache_set_disk_limit).
+std::atomic<uint64_t> g_disk_cache_cap{2048ull * 1024 * 1024};
 constexpr uint64_t kDiskMagic = 0x3257414e4941544cull; // "LTAINAW2"
 constexpr uint64_t kMaxFrames = 100000;
 constexpr uint64_t kMaxModelBytes = 256ull * 1024 * 1024;
@@ -48,9 +57,58 @@ std::mutex &memory_mutex() {
     static auto *mutex = new std::mutex();
     return *mutex;
 }
-std::unordered_map<uint64_t, std::shared_ptr<const WorldModel>> &memory_cache() {
-    static auto *cache = new std::unordered_map<uint64_t, std::shared_ptr<const WorldModel>>();
+
+class MemoryCache {
+public:
+    std::shared_ptr<const WorldModel> find(uint64_t key) {
+        auto it = entries_.find(key);
+        if (it == entries_.end()) return {};
+        lru_.splice(lru_.begin(), lru_, it->second.lru);
+        return it->second.model;
+    }
+    void put(uint64_t key, std::shared_ptr<const WorldModel> model) {
+        if (find(key)) return;
+        const size_t size = sizeof(WorldModel) + model->frames() * sizeof(double) * (1 + 2 * size_t(model->bins));
+        lru_.push_front(key);
+        entries_[key] = Entry{std::move(model), size, lru_.begin()};
+        bytes_ += size;
+        while (bytes_ > kMemoryCacheBudget && lru_.size() > 1) {
+            auto victim = entries_.find(lru_.back());
+            bytes_ -= victim->second.bytes;
+            entries_.erase(victim);
+            lru_.pop_back();
+        }
+    }
+    void clear() { entries_.clear(); lru_.clear(); bytes_ = 0; }
+
+private:
+    struct Entry { std::shared_ptr<const WorldModel> model; size_t bytes; std::list<uint64_t>::iterator lru; };
+    std::unordered_map<uint64_t, Entry> entries_;
+    std::list<uint64_t> lru_; // front = most recently used
+    size_t bytes_ = 0;
+};
+
+MemoryCache &memory_cache() {
+    static auto *cache = new MemoryCache();
     return *cache;
+}
+
+std::shared_ptr<const WorldModel> find_in_memory(uint64_t key) {
+    std::lock_guard<std::mutex> lock(memory_mutex());
+    return memory_cache().find(key);
+}
+
+// One lock per recording being analysed: two notes on the same WAV wait for a
+// single analysis while different WAVs are analysed in parallel.
+std::shared_ptr<std::mutex> analysis_lock(uint64_t key) {
+    static auto *locks = new std::unordered_map<uint64_t, std::weak_ptr<std::mutex>>();
+    std::lock_guard<std::mutex> lock(memory_mutex());
+    auto &slot = (*locks)[key];
+    auto mutex = slot.lock();
+    if (!mutex) { mutex = std::make_shared<std::mutex>(); slot = mutex; }
+    if (locks->size() > 4096)
+        for (auto it = locks->begin(); it != locks->end();) it = it->second.expired() ? locks->erase(it) : std::next(it);
+    return mutex;
 }
 
 // ---- Disk cache -------------------------------------------------------------
@@ -74,6 +132,33 @@ fs::path disk_cache_dir() {
     auto temp = fs::temp_directory_path(ec);
     if (!ec && !temp.empty()) return temp / "kamafeu" / "tainah-analysis";
     return {};
+}
+
+bool is_disk_cache_file(const fs::path &path, bool include_temporary) {
+    const auto name = path.filename().string();
+    return name.rfind("v2-", 0) == 0 &&
+        (path.extension() == ".bin" || (include_temporary && path.extension() == ".tmp"));
+}
+
+void prune_disk_cache(const fs::path &directory) {
+    std::error_code ec;
+    struct Item { fs::file_time_type time; uint64_t size; fs::path path; };
+    std::vector<Item> items;
+    uint64_t total = 0;
+    for (const auto &entry : fs::directory_iterator(directory, ec)) {
+        std::error_code fec;
+        if (!entry.is_regular_file(fec) || !is_disk_cache_file(entry.path(), false)) continue;
+        const uint64_t size = entry.file_size(fec);
+        items.push_back({entry.last_write_time(fec), size, entry.path()});
+        total += size;
+    }
+    if (total <= g_disk_cache_cap.load()) return;
+    std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.time < b.time; });
+    for (const auto &item : items) {
+        if (total <= g_disk_cache_cap.load() / 10 * 8) break;
+        std::error_code rec;
+        if (fs::remove(item.path, rec)) total -= item.size;
+    }
 }
 
 fs::path disk_cache_file(uint64_t key) {
@@ -126,6 +211,8 @@ std::shared_ptr<const WorldModel> load_from_disk(uint64_t key, uint32_t sample_r
         for (const auto *matrix : {&model->spectrogram, &model->aperiodicity})
             for (const auto &row : *matrix)
                 if (!all_finite_non_negative(row)) return {};
+        std::error_code touch_ec; // mark as recently used for the disk cache cap
+        fs::last_write_time(disk_cache_file(key), fs::file_time_type::clock::now(), touch_ec);
         return model;
     } catch (...) { return {}; }
 }
@@ -154,6 +241,7 @@ void save_to_disk(uint64_t key, const WorldModel &model) {
         if (!stream) { fs::remove(temporary); return; }
         fs::remove(destination);
         fs::rename(temporary, destination);
+        prune_disk_cache(directory);
     } catch (...) { /* Cache I/O never changes render semantics. */ }
 }
 
@@ -171,14 +259,13 @@ AnalysisSettings settings_for(const lt_render_options *o) {
 std::shared_ptr<const WorldModel> obtain_analysis(const lt_render_options *o, lt_error *error, int32_t &status) {
     status = kOk;
     const uint64_t key = analysis_key(o);
-    std::shared_ptr<const WorldModel> model;
-    {
-        std::lock_guard<std::mutex> lock(memory_mutex());
-        auto &cache = memory_cache();
-        auto it = cache.find(key);
-        if (it != cache.end()) model = it->second;
-    }
-    if (!model) model = load_from_disk(key, o->sample_rate, o->frame_period_ms);
+    std::shared_ptr<const WorldModel> model = find_in_memory(key);
+    if (model) return model;
+    const auto key_lock = analysis_lock(key);
+    std::lock_guard<std::mutex> analysing(*key_lock);
+    // Another thread may have finished this recording while we waited.
+    if ((model = find_in_memory(key))) return model;
+    model = load_from_disk(key, o->sample_rate, o->frame_period_ms);
     if (!model) {
         if (cancelled(o)) { set_error(error, kCancelled, "render cancelled"); status = kCancelled; return {}; }
         const std::vector<double> signal(o->input, o->input + o->input_length);
@@ -194,9 +281,7 @@ std::shared_ptr<const WorldModel> obtain_analysis(const lt_render_options *o, lt
     }
     {
         std::lock_guard<std::mutex> lock(memory_mutex());
-        auto &cache = memory_cache();
-        if (cache.size() >= kMemoryEntries && cache.find(key) == cache.end()) cache.erase(cache.begin());
-        cache[key] = model;
+        memory_cache().put(key, model);
     }
     return model;
 }
@@ -204,6 +289,32 @@ std::shared_ptr<const WorldModel> obtain_analysis(const lt_render_options *o, lt
 void clear_memory_cache() {
     std::lock_guard<std::mutex> lock(memory_mutex());
     memory_cache().clear();
+}
+
+uint64_t disk_cache_usage() {
+    uint64_t total = 0;
+    std::error_code ec;
+    const auto directory = disk_cache_dir();
+    if (directory.empty() || !fs::is_directory(directory, ec)) return 0;
+    for (const auto &entry : fs::directory_iterator(directory, ec)) {
+        std::error_code fec;
+        if (entry.is_regular_file(fec) && is_disk_cache_file(entry.path(), true)) total += entry.file_size(fec);
+    }
+    return total;
+}
+
+void clear_disk_cache() {
+    std::error_code ec;
+    const auto directory = disk_cache_dir();
+    if (directory.empty() || !fs::is_directory(directory, ec)) return;
+    for (const auto &entry : fs::directory_iterator(directory, ec)) {
+        std::error_code fec;
+        if (entry.is_regular_file(fec) && is_disk_cache_file(entry.path(), true)) fs::remove(entry.path(), fec);
+    }
+}
+
+void set_disk_cache_cap(uint64_t bytes) {
+    g_disk_cache_cap.store(std::max<uint64_t>(bytes, 16ull * 1024 * 1024));
 }
 
 } // namespace tainah

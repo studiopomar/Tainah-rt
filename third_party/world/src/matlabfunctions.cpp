@@ -238,10 +238,12 @@ void interp1Q(double x, double shift, const double *y, int x_length,
 // Note:
 // I have no idea to implement the randn() and randn_reseed() without the
 // global variables. If you have a good idea, please give me the information.
-static uint32_t g_randn_x = 123456789;
-static uint32_t g_randn_y = 362436069;
-static uint32_t g_randn_z = 521288629;
-static uint32_t g_randn_w = 88675123;
+// Tainah: per-thread state so notes can render in parallel. Every WORLD entry point
+// (Synthesis, CheapTrick, D4C) reseeds first, so each call's output is unchanged.
+static thread_local uint32_t g_randn_x = 123456789;
+static thread_local uint32_t g_randn_y = 362436069;
+static thread_local uint32_t g_randn_z = 521288629;
+static thread_local uint32_t g_randn_w = 88675123;
 
 void randn_reseed() {
     g_randn_x = 123456789;

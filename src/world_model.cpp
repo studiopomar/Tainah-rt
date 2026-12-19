@@ -55,13 +55,7 @@ void estimate_f0_dio(const double *x, int length, const AnalysisSettings &s, Wor
 
 } // namespace
 
-std::recursive_mutex &world_mutex() {
-    static auto *mutex = new std::recursive_mutex();
-    return *mutex;
-}
-
 WorldModel analyze(const std::vector<double> &signal, int sample_rate, const AnalysisSettings &settings) {
-    std::lock_guard<std::recursive_mutex> lock(world_mutex());
     WorldModel m;
     m.sample_rate = sample_rate;
     m.frame_period = settings.frame_period_ms;
@@ -95,7 +89,6 @@ WorldModel analyze(const std::vector<double> &signal, int sample_rate, const Ana
 std::vector<double> synthesize(const WorldModel &m, int length) {
     std::vector<double> out(length > 0 ? length : 0, 0.0);
     if (m.f0.empty() || length <= 0) return out;
-    std::lock_guard<std::recursive_mutex> lock(world_mutex());
     auto spectrogram = row_pointers(m.spectrogram);
     auto aperiodicity = row_pointers(m.aperiodicity);
     Synthesis(m.f0.data(), static_cast<int>(m.f0.size()), spectrogram.data(), aperiodicity.data(),

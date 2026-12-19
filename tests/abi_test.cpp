@@ -91,6 +91,10 @@ int main() {
     assert(lt_render(&options, &output, &error) == 0);
     for (size_t i = 0; i < output.length; ++i) assert(output.samples[i] == baseline[i]);
     lt_pcm_free(&output);
+    options.struct_size = static_cast<uint32_t>(offsetof(lt_render_options, modulation_curve));
+    assert(lt_render(&options, &output, &error) == 0);
+    for (size_t i = 0; i < output.length; ++i) assert(output.samples[i] == baseline[i]);
+    lt_pcm_free(&output);
     options.struct_size = current_options_size;
 
     lt_cache_clear_memory(); // Read the serialized analysis on the next call.
@@ -204,6 +208,30 @@ int main() {
     variant = options; variant.has_vowel_formant = 1; variant.f1_ratio = 1.0; variant.f2_ratio = 1.0;
     variant.singers_formant = 0.75; differs(variant);
 
+    // Modulation curve: a constant curve equals the scalar and overrides it; a ramp changes the PCM.
+    {
+        variant = options; variant.modulation_depth = 50;
+        assert(lt_render(&variant, &output, &error) == 0);
+        const std::vector<float> scalar(output.samples, output.samples + output.length);
+        lt_pcm_free(&output);
+        const lt_curve_point constant[] = {{0, 50}, {1500, 50}};
+        variant.modulation_depth = 10; variant.modulation_curve = constant; variant.modulation_curve_count = 2;
+        assert(lt_render(&variant, &output, &error) == 0);
+        for (size_t i = 0; i < output.length; ++i) assert(output.samples[i] == scalar[i]);
+        lt_pcm_free(&output);
+        const lt_curve_point ramp[] = {{0, 0}, {1500, 100}};
+        variant = options; variant.modulation_curve = ramp; variant.modulation_curve_count = 2;
+        differs(variant);
+        const lt_curve_point unsorted[] = {{100, 0}, {50, 100}};
+        variant.modulation_curve = unsorted;
+        assert(lt_render(&variant, &output, &error) == 1 && error.code == 1);
+        const lt_curve_point excessive[] = {{0, 0}, {50, 101}};
+        variant.modulation_curve = excessive;
+        assert(lt_render(&variant, &output, &error) == 1 && error.code == 1);
+        variant.modulation_curve = nullptr;
+        assert(lt_render(&variant, &output, &error) == 1 && error.code == 1);
+    }
+
     // Out of range validation.
     variant.f1_ratio = 3.0;
     assert(lt_render(&variant, &output, &error) == 1 && error.code == 1);
@@ -258,5 +286,20 @@ int main() {
     lt_pcm_free(&output);
     options.cutoff_ms = -5; options.offset_ms = 1000;
     assert(lt_render(&options, &output, &error) == 3 && error.code == 3);
+
+    // Disk cache management: usage, least recently used eviction (16 MB minimum cap) and
+    // clearing, which must leave unrelated files alone.
+    options.offset_ms = 0; options.cutoff_ms = 0;
+    lt_cache_set_disk_limit(0);
+    const auto foreign = cache_dir / "unrelated.bin";
+    { std::ofstream(foreign) << "keep"; }
+    for (int i = 0; i < 24; ++i) {
+        sample[200] += 0.001f;
+        assert(lt_render(&options, &output, &error) == 0);
+        lt_pcm_free(&output);
+        assert(lt_cache_disk_usage() > 0 && lt_cache_disk_usage() <= 16ull * 1024 * 1024);
+    }
+    lt_cache_clear_disk();
+    assert(lt_cache_disk_usage() == 0 && std::filesystem::exists(foreign));
     std::filesystem::remove_all(cache_dir);
 }

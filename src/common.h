@@ -7,7 +7,7 @@
 namespace tainah {
 
 // Also part of the analysis cache key: change it whenever analysis output changes.
-inline constexpr const char *kVersion = "tainah-rt/3.0.2-world";
+inline constexpr const char *kVersion = "tainah-rt/3.1.0-world";
 
 enum Status : int32_t {
     kOk = 0,

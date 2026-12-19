@@ -213,6 +213,11 @@ Por padrão, o cache fica nestes diretórios:
 
 Defina `TAINAH_ANALYSIS_CACHE_DIR` para usar outro diretório.
 
+O cache em disco ocupa até 2 GB; acima disso, as análises usadas há mais tempo são
+removidas. Programas que integram a biblioteca podem consultar, limpar e limitar
+esse espaço com `lt_cache_disk_usage`, `lt_cache_clear_disk` e
+`lt_cache_set_disk_limit`.
+
 ## Sobre o nome
 
 O nome do programa é **Tainah**. A forma **Tainá** é geralmente associada a
@@ -237,6 +242,13 @@ O adaptador preserva o limite de consoante do `oto.ini` e ajusta sua duração n
 A ABI continua na versão 2. Os campos opcionais `target_consonant_ms` e `has_target_consonant`, acrescentados ao final da estrutura, permitem controlar o tempo sem alterar os campos anteriores. `lt_render_options_size()` permite ao host verificar esse suporte. A flag `C` ajusta a duração de saída, sem mover o limite original da consoante.
 
 O build executa testes de ABI, casos matemáticos comparados às equações de tempo do UTAU clássico e 16 comparações de áudio entre CLI e biblioteca. A aprovação auditiva e a validação de cada host devem ser registradas separadamente.
+
+## Novidades do Tainah 3.1.0
+
+A biblioteca renderiza notas em paralelo, os caches têm limite de tamanho, a
+modulação aceita uma curva ao longo da nota (`modulation_curve`) e o projeto não
+depende mais de código externo. O áudio e as 22 flags não mudam. Consulte as
+[notas da versão](docs/notas/v3.1.0.md).
 
 ## Novidades do Tainah 3.0.2
 

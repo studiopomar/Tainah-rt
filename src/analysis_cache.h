@@ -14,4 +14,10 @@ std::shared_ptr<const WorldModel> obtain_analysis(const lt_render_options *o, lt
 
 void clear_memory_cache();
 
+// Bytes used by the on-disk cache, and removal of its files.
+uint64_t disk_cache_usage();
+void clear_disk_cache();
+// Sets the disk cache size cap in bytes (least recently used files are removed past it).
+void set_disk_cache_cap(uint64_t bytes);
+
 } // namespace tainah

@@ -179,6 +179,29 @@ double vowel_weight(const VowelPlan &v, double time) {
 
 // ---- Per-frame voice effects -------------------------------------------------
 
+// Modulation depth at `time` (ms on the render timeline): the curve when present, else the scalar.
+double modulation_depth_at(const RenderParams &p, double time) {
+    if (!p.modulation_curve_count) return p.modulation_depth;
+    const lt_curve_point *c = p.modulation_curve;
+    const uint32_t n = p.modulation_curve_count;
+    if (time <= c[0].time_ms) return c[0].value;
+    for (uint32_t i = 1; i < n; ++i) {
+        if (time > c[i].time_ms) continue;
+        const double f = (time - c[i-1].time_ms) / (c[i].time_ms - c[i-1].time_ms);
+        return c[i-1].value + f * (c[i].value - c[i-1].value);
+    }
+    return c[n-1].value;
+}
+
+// True when modulation can be non-zero anywhere in the render.
+bool modulation_active(const RenderParams &p) {
+    if (p.modulation_depth > 1e-6) return true;
+    for (uint32_t i = 0; i < p.modulation_curve_count; ++i) {
+        if (p.modulation_curve[i].value > 1e-6) return true;
+    }
+    return false;
+}
+
 // Multiplier on target F0 following the source's own F0 movement (vibrato blend).
 double modulation_multiplier(double depth, double source_f0, double source_median) {
     if (depth <= 1e-6 || source_median <= 20.0 || source_f0 <= 20.0) return 1.0;
@@ -272,7 +295,6 @@ void apply_attack_edge(float *pcm, uint64_t length, uint32_t sample_rate, double
 
 int32_t render(const RenderParams &p, lt_pcm *out, lt_error *error) {
     const auto *o = p.o;
-    std::lock_guard<std::recursive_mutex> world_lock(world_mutex());
     const auto output_length = static_cast<uint64_t>(std::llround(o->duration_ms * o->sample_rate / 1000.0));
     if (!output_length || output_length > INT32_MAX) {
         set_error(error, kInvalidArgument, "requested duration out of range"); return kInvalidArgument;
@@ -292,7 +314,7 @@ int32_t render(const RenderParams &p, lt_pcm *out, lt_error *error) {
     const double region_start_ms = start * 1000.0 / o->sample_rate;
     const double nyquist = o->sample_rate / 2.0;
 
-    const double source_f0_median = p.modulation_depth > 1e-6 || std::abs(p.adaptive_larynx) > 1e-6 ?
+    const double source_f0_median = modulation_active(p) || std::abs(p.adaptive_larynx) > 1e-6 ?
         median_voiced_f0(*source, start, end, o->sample_rate) : 0.0;
 
     // Adaptive larynx: formants follow a fraction of the pitch change.
@@ -341,7 +363,7 @@ int32_t render(const RenderParams &p, lt_pcm *out, lt_error *error) {
         const Growl growl = growl_at(p.growl, source_f0, time, i);
         const double target_f0 = o->pitch_hz *
             std::pow(2.0, (pitch_cents(o, time) + o->pitch_cents + human.jitter_cents) / 1200.0) *
-            modulation_multiplier(p.modulation_depth, source_f0, source_f0_median);
+            modulation_multiplier(modulation_depth_at(p, time), source_f0, source_f0_median);
         target.f0.push_back(source_f0 > 0 ? std::clamp(target_f0, o->f0_floor, o->f0_ceiling) : 0.0);
 
         const double deess = deesser_gain(p.deesser, source->spectrogram[left], source_f0, o->sample_rate, fft_size);

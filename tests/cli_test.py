@@ -29,6 +29,7 @@ class Options(c.Structure):
         *[(name, c.c_double) for name in ("f3_ratio", "nasality", "singers_formant")],
         *[(name, c.c_double) for name in ("tension", "airiness", "warmth", "attack_edge", "modulation_depth")],
         *[(name, c.c_double) for name in ("deesser", "growl", "saturation", "humanize", "adaptive_larynx")],
+        ("modulation_curve", c.c_void_p), ("modulation_curve_count", c.c_uint32),
     ]
 
 class Pcm(c.Structure):

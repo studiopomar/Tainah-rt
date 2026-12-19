@@ -61,6 +61,18 @@ bool valid_base(const lt_render_options *o, const RenderParams &p) {
         std::all_of(o->input, o->input + o->input_length, [](float v) { return std::isfinite(v); });
 }
 
+bool valid_modulation_curve(const lt_render_options *o) {
+    if (!TAINAH_HAS_FIELD(o, modulation_curve_count) || !o->modulation_curve_count) return true;
+    if (!o->modulation_curve) return false;
+    for (uint32_t i = 0; i < o->modulation_curve_count; ++i) {
+        const auto &point = o->modulation_curve[i];
+        if (!std::isfinite(point.time_ms) || !std::isfinite(point.value) ||
+            point.value < 0.0 || point.value > 100.0 ||
+            (i && point.time_ms <= o->modulation_curve[i-1].time_ms)) return false;
+    }
+    return true;
+}
+
 bool valid_pitch_curve(const lt_render_options *o) {
     for (uint32_t i = 0; i < o->pitch_point_count; ++i) {
         const auto &point = o->pitch_points[i];
@@ -90,6 +102,10 @@ int32_t resolve_render_params(const lt_render_options *o, RenderParams &p, lt_er
     if (TAINAH_HAS_FIELD(o, warmth)) p.warmth = o->warmth;
     if (TAINAH_HAS_FIELD(o, attack_edge)) p.attack_edge = o->attack_edge;
     if (TAINAH_HAS_FIELD(o, modulation_depth)) p.modulation_depth = o->modulation_depth;
+    if (TAINAH_HAS_FIELD(o, modulation_curve_count) && o->modulation_curve_count) {
+        p.modulation_curve = o->modulation_curve;
+        p.modulation_curve_count = o->modulation_curve_count;
+    }
     if (TAINAH_HAS_FIELD(o, deesser)) p.deesser = o->deesser;
     if (TAINAH_HAS_FIELD(o, growl)) p.growl = o->growl;
     if (TAINAH_HAS_FIELD(o, saturation)) p.saturation = o->saturation;
@@ -101,6 +117,7 @@ int32_t resolve_render_params(const lt_render_options *o, RenderParams &p, lt_er
     if (!valid_advanced(p)) { set_error(error, kInvalidArgument, "invalid advanced render options"); return kInvalidArgument; }
     if (!valid_base(o, p)) { set_error(error, kInvalidArgument, "invalid render arguments"); return kInvalidArgument; }
     if (!valid_pitch_curve(o)) { set_error(error, kInvalidArgument, "invalid pitch curve"); return kInvalidArgument; }
+    if (!valid_modulation_curve(o)) { set_error(error, kInvalidArgument, "invalid modulation curve"); return kInvalidArgument; }
 
     p.vowel_active = std::abs(p.f1_ratio - 1.0) > 1e-6 || std::abs(p.f2_ratio - 1.0) > 1e-6 ||
         std::abs(p.f3_ratio - 1.0) > 1e-6 || p.nasality > 1e-6 || std::abs(p.singers_formant) > 1e-6;

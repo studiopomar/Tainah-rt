@@ -3,7 +3,6 @@
 // Thin C++ layer over the WORLD vocoder: whole-recording analysis into an
 // F0 / spectral envelope / aperiodicity model, and synthesis back to PCM.
 #include <cstddef>
-#include <mutex>
 #include <vector>
 
 namespace tainah {
@@ -41,9 +40,8 @@ WorldModel analyze(const std::vector<double> &signal, int sample_rate, const Ana
 // WORLD synthesis of exactly `length` samples; all zeros for an empty model.
 std::vector<double> synthesize(const WorldModel &model, int length);
 
-// WORLD's random generator is process-global: CheapTrick, D4C and Synthesis
-// reseed and consume it, so overlapping calls could change the PCM. Every
-// WORLD call is made under this lock.
-std::recursive_mutex &world_mutex();
+// The vendored WORLD keeps its random generator state per thread and every
+// entry point reseeds it, so analysis and synthesis run concurrently without
+// changing the PCM.
 
 } // namespace tainah

@@ -8,6 +8,8 @@ namespace tainah {
 // caller's (older, smaller) struct does not carry take their neutral value.
 struct RenderParams {
     const lt_render_options *o = nullptr; // base fields are read from here
+    const lt_curve_point *modulation_curve = nullptr; // optional time-varying modulation depth
+    uint32_t modulation_curve_count = 0;
 
     double formant_shift = 0.0;        // -100..100
     double consonant_adjustment = 0.0; // -100..100
